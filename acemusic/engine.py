@@ -495,7 +495,7 @@ class Executor:
         }
 
     def retake(self, data):
-        """Use Session.fork/fork_score unchanged, with the branch ID allocated by Rust."""
+        """Use Session.fork/fork_score, with the branch ID allocated by Rust and the request's overrides."""
         # Session.fork takes the live computation lock before copying its cursor/audio.
         # Rust cancels the source only after this snapshot succeeds.
         with self.lock:
@@ -509,7 +509,10 @@ class Executor:
                 branch.options["music"] = bool(data["music"])
                 branch.save()
         else:
-            branch = source.fork(self.root, data["seed"], float(data["seconds"]))
+            overrides = data.get("overrides") or None
+            if overrides is not None and not isinstance(overrides, dict):
+                raise ValueError("overrides must be an object")
+            branch = source.fork(self.root, data["seed"], float(data["seconds"]), overrides)
         return {
             "options": branch.options,
             "checkpoint": branch.checkpoint.name,

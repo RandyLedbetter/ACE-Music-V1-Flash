@@ -1,0 +1,5 @@
+# music_box builds acemusic.exe from this branch; one pinned compiler keeps builds repeatable.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

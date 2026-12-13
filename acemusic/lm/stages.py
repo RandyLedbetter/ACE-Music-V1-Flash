@@ -305,6 +305,21 @@ class LMStages:
         for thread in threads:
             thread.join()
 
+    def append_splice_tail(self, state: dict, tail: dict, emit):
+        """Put the original music after a rewritten section, as if the model had written it.
+
+        A stop token written before the section's end would sit in the middle of the song, so
+        it is dropped; the section is then shorter than the one it replaces.
+        """
+        first, last = self.first, self.last
+        while state["ids"] and not first <= state["ids"][-1] <= last:
+            state["ids"].pop()
+        written = len(state["music_tokens"])
+        state["ids"].extend(tail["ids"])
+        state["music_tokens"].extend(tail["music_tokens"])
+        emit("delta", stage="music", ids=tail["ids"], music_tokens=tail["music_tokens"])
+        emit("splice", section_end_frame=written, tail_frames=len(tail["music_tokens"]))
+
     def run(self, job: dict, emit):
         """Run one job while the coordinator's cancel message for it can arrive."""
         key, cancel = self.controls.register(job, touch=self.cancel_file_watched)
@@ -325,7 +340,19 @@ class LMStages:
         # Recompute on resume as well: older sessions stored the planner's estimate as a limit.
         maximum = o.get("max_duration") or contract.MAX_DURATION_SECONDS
         state["music_limit"] = contract.code_generation_budget(o.get("duration") or maximum)
+        if "splice_limit" in state:
+            # A section edit writes only up to the section's end; the original follows it.
+            state["music_limit"] = state["splice_limit"]
         state["music_id_range"] = [self.first, self.last]
+        if state.pop("rebuild_prefix", False) and state["stage"] == "music":
+            # A retake with a new caption, lyrics, length or without its score: the music
+            # prefix is encoded again exactly as the stages below first build it.
+            if o["abc"] and state.get("abc"):
+                text = chat + state["plan"] + "\n<abc>\n" + state["abc"] + "</abc>" + "\n\n"
+            else:
+                without_abc = contract.build_chat_prompt(user + "\n\n# Reference\nnone\nuse_abc: false")
+                text = without_abc + state["plan"] + "\n\n"
+            state["prefix"] = self.encode(text)
         if "abc_cut" in state:
             # Keep original model IDs. An ABC boundary may fall inside a text token.
             cut = state.pop("abc_cut")
@@ -568,6 +595,10 @@ class LMStages:
                 else:
                     if not state["music_tokens"]:
                         raise ValueError("The language model emitted no music tokens")
+                    tail = state.pop("splice_tail", None)
+                    state.pop("splice_limit", None)
+                    if tail:
+                        self.append_splice_tail(state, tail, emit)
                     break
                 emit("checkpoint", state=state)
         except Paused:

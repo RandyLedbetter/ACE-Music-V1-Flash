@@ -430,6 +430,7 @@ class Pipeline:
                     self.take_stage("audio")
                 self.render_ready(session, closed=True)
                 session.status = "paused" if session.cancelled.is_set() else "complete"
+                session.restore_splice_tail()
                 return
             if not grouped:
                 if self.staged:
@@ -496,6 +497,7 @@ class Pipeline:
                             self.take_stage("audio")
                         self.render_ready(session, closed=True, collect_condition=collect_condition)
                     session.status = "paused" if session.cancelled.is_set() else status
+                    session.restore_splice_tail()
                     log.info(
                         "language model {} ({} music tokens)",
                         status,

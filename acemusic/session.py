@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from .lm import contract
 from .options import validate_options
 from .timeline import FRAME_RATE, SAMPLE_RATE, SAMPLES_PER_FRAME, Timeline
 
@@ -139,15 +140,41 @@ class Session:
             self.first_pcm = True
             self.emit("first_pcm", samples=len(values))
 
-    def fork(self, root: Path, seed: int, seconds: float):
-        """Start a version at an even music-token frame and copy only the immutable prefix."""
+    def fork(self, root: Path, seed: int, seconds: float, overrides: dict | None = None):
+        """Start a version at an even music-token frame and copy only the immutable prefix.
+
+        ``overrides`` may give a new ``caption``, ``lyrics`` or ``duration`` (an extension
+        when it is longer than the song), ``drop_score`` to write the rest without the score,
+        and ``end_seconds`` to write only up to that point and keep the original after it
+        (a section edit).
+        """
+        overrides = dict(overrides or {})
+        end_seconds = overrides.pop("end_seconds", None)
+        drop_score = bool(overrides.pop("drop_score", False))
+        unknown = set(overrides) - {"caption", "lyrics", "duration"}
+        if unknown:
+            raise ValueError(f"unknown retake overrides: {', '.join(sorted(unknown))}")
         with self.lock:
             if not self.state or self.state["stage"] != "music":
                 raise ValueError("audio Retake requires a music-token generation cursor")
             if not 0 <= seconds <= self.timeline.committed / SAMPLE_RATE:
                 raise ValueError("cut is outside the committed audio")
             frame = int(seconds * FRAME_RATE) // 2 * 2
-            branch = self.new_branch(root, validate_options({**self.options, "seed": seed}))
+            changes = dict(overrides)
+            if "duration" in changes:
+                # A longer song than the original ceiling is the point of an extension.
+                changes["max_duration"] = None
+            if drop_score:
+                changes.update(abc=False, score=None)
+            options = validate_options({**self.options, **changes, "seed": seed})
+            if "duration" in overrides and options["duration"] * FRAME_RATE <= frame:
+                raise ValueError("the new length must be longer than the cut")
+            end_frame = None
+            if end_seconds is not None:
+                end_frame = int(float(end_seconds) * FRAME_RATE) // 2 * 2
+                if not frame < end_frame <= len(self.state["music_tokens"]):
+                    raise ValueError("the section must end after the cut and within the song")
+            branch = self.new_branch(root, options)
             pcm = np.fromfile(self.pcm, dtype="<f4").reshape(-1, 2)
             branch.timeline = self.timeline.fork(frame, pcm)
             branch.append(0, pcm[: branch.timeline.committed], retained=True)
@@ -166,19 +193,95 @@ class Session:
                     raise ValueError("cut is outside the retained music-token ID prefix")
             else:
                 position = 0
+            if end_frame is not None:
+                # The original IDs after the section, from the end_frame-th music token on.
+                end_position = position
+                count = frame
+                for end_position in range(position, len(branch.state["ids"])):
+                    if count == end_frame:
+                        break
+                    count += first <= branch.state["ids"][end_position] <= last
+                else:
+                    end_position = len(branch.state["ids"])
+                branch.state["splice_tail"] = {
+                    "ids": branch.state["ids"][end_position:],
+                    "music_tokens": branch.state["music_tokens"][end_frame:],
+                }
+                branch.state["splice_limit"] = position + (end_frame - frame)
+                branch.state["splice_source"] = {"pcm": str(self.pcm), "end_frame": end_frame}
             branch.state["ids"] = branch.state["ids"][:position]
             branch.state["music_tokens"] = raw
             branch.state.pop("lm_complete", None)
+            if overrides or drop_score:
+                branch.retarget(overrides, drop_score)
             branch.emit("plan", text=branch.state.get("plan", ""))
             branch.emit("metadata", metadata=branch.state.get("metadata", {}))
             if branch.state.get("abc"):
                 branch.emit("abc", text=branch.state["abc"])
                 branch.emit("stage_end", stage="abc", reason="retained")
+            section = {"section_end": end_frame / FRAME_RATE} if end_frame is not None else {}
             branch.emit(
-                "fork", source=self.id, cut_frame=frame, seconds=frame / FRAME_RATE, seed=branch.options["seed"]
+                "fork", source=self.id, cut_frame=frame, seconds=frame / FRAME_RATE, seed=branch.options["seed"], **section
             )
             branch.save()
             return branch
+
+    def restore_splice_tail(self, settle_seconds: float = 2.0, fade_seconds: float = 0.5):
+        """After a section edit, play the original audio again once the rewritten section is over.
+
+        The music after the section is the original's own tokens, so the original audio is right
+        for it; only the first seconds after the seam, where the new section's rendering leads
+        into it, are kept, then a crossfade returns to the original. A section that ended early
+        moved the tail, and is left as rendered.
+        """
+        info = (self.state or {}).pop("splice_source", None)
+        if not info or self.status != "complete":
+            return False
+        source = Path(info["pcm"])
+        if not source.is_file() or source.stat().st_size != self.pcm.stat().st_size:
+            return False
+        start = int((info["end_frame"] / FRAME_RATE + settle_seconds) * SAMPLE_RATE)
+        fade = int(fade_seconds * SAMPLE_RATE)
+        with self.lock:
+            new = np.memmap(self.pcm, dtype="<f4", mode="r+").reshape(-1, 2)
+            if start + fade >= len(new):
+                del new
+                return False
+            old = np.memmap(source, dtype="<f4", mode="r").reshape(-1, 2)
+            weight = np.linspace(0, 1, fade, dtype=np.float32)[:, None]
+            new[start : start + fade] = (1 - weight) * new[start : start + fade] + weight * old[start : start + fade]
+            new[start + fade :] = old[start + fade :]
+            new.flush()
+            del new, old
+        return True
+
+    def retarget(self, overrides: dict, drop_score: bool):
+        """Carry a retake's new caption, lyrics or length into its plan and DiT condition.
+
+        The language model's music prefix holds the prompt and the plan as tokens; this process
+        has no tokenizer, so ``rebuild_prefix`` asks the language model to encode it again.
+        """
+        state = self.state
+        plan = state.get("plan", "")
+        metadata = dict(state.get("metadata") or {})
+        condition = dict(state.get("condition") or {})
+        if "duration" in overrides and plan:
+            duration = self.options["duration"]
+            plan = contract.replace_cot_duration(plan, duration, units_per_second=1)
+            metadata["duration"] = duration
+            condition["duration_seconds"] = duration
+        if "caption" in overrides:
+            if plan:
+                # A JSON string is a valid YAML scalar whatever the caption holds.
+                plan = contract.replace_cot_field(plan, "caption", json.dumps(self.options["caption"], ensure_ascii=False))
+            metadata["caption"] = self.options["caption"]
+            condition.update(caption=self.options["caption"], caption_source="user_input")
+        if "lyrics" in overrides:
+            condition["lyrics"] = self.options["lyrics"]
+        if drop_score:
+            for name in ("abc", "abc_prompt_ids", "abc_tokens"):
+                state.pop(name, None)
+        state.update(plan=plan, metadata=metadata, condition=condition, rebuild_prefix=True)
 
     def fork_score(self, root: Path, seed: int, prefix: str):
         """Reuse the model's own ABC prefix and regenerate its dependent audio."""
