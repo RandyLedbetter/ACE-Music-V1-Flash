@@ -106,6 +106,8 @@ button:not(:disabled):active { transform:translateY(1px) }
   backdrop-filter:blur(10px); font-size:12.5px; line-height:1.5; font-weight:400; letter-spacing:0; text-align:start;
   pointer-events:none; opacity:0; transform:translateY(3px); transition:opacity .12s,transform .12s }
 .mb-tip[data-show] { opacity:1; transform:none }
+.mb-tip[popover] { inset:auto; margin:0; width:max-content; height:auto; overflow:visible }
+.tips-off :is(span,th,h3,p)[data-tip] { text-decoration:none; cursor:inherit }
 .mb-tip::after { content:""; position:absolute; left:var(--arrow,50%); width:10px; height:10px; transform:translateX(-50%) rotate(45deg);
   background:inherit; border:inherit; border-width:0 1px 1px 0 }
 .mb-tip[data-side=top]::after { bottom:-6px }
@@ -183,6 +185,15 @@ input[type=range].mb-input::-moz-range-thumb { width:16px; height:16px; border:0
 .mb-subhead { margin:6px 0 0; font-size:12.5px; font-weight:600; color:var(--dim) }
 #upload-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
 #upload-note:empty { display:none }
+
+/* Settings: Music Box's own section. */
+.mb-setting-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; color:var(--dim); font-size:13px }
+.mb-setting-row > span:first-child { margin-right:auto }
+.mb-setting-row button { height:32px; font-size:12.5px }
+#daw-folder-name { color:var(--text); max-width:16em; overflow:hidden; text-overflow:ellipsis }
+
+/* The brand is a name, not a link. */
+.brand strong { background:linear-gradient(90deg,var(--text),color-mix(in srgb,var(--text) 60%,var(--flash))); -webkit-background-clip:text; background-clip:text; color:transparent }
 
 /* The tour: a spotlight on one control and a card beside it. */
 .tour-shade { position:fixed; inset:0; z-index:1500; pointer-events:auto }

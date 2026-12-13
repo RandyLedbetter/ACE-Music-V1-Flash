@@ -14,6 +14,7 @@ const STEPS = [
   {id: "duration", panel: "compose", target: "#duration-block"},
   {id: "style", panel: "compose", target: "#style-panel", open: ["#style-panel"]},
   {id: "max", panel: "compose", target: "#max-mode-label", open: ["#style-panel"]},
+  {id: "loop", panel: "compose", target: "#seamless-loop-label", open: ["#style-panel"]},
   {id: "expert", panel: "compose", target: ".compose details.advanced", open: []},
   {id: "generate", panel: "compose", target: "#generate"},
   {id: "library", panel: "library", target: ".history"},

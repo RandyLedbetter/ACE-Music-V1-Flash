@@ -34,11 +34,25 @@ export function setTheme(theme) {
   apply(theme);
 }
 
+// Settings' choice: "system" follows Windows, "dark" or "light" stays.
+const systemTheme = () => window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+export function themeChoice() {
+  const value = saved();
+  return value === "light" || value === "dark" ? value : "system";
+}
+export function setThemeChoice(choice) {
+  if (choice === "system") {
+    try { localStorage.removeItem(KEY); } catch { /* storage may be unavailable */ }
+    apply(systemTheme());
+  } else setTheme(choice);
+}
+
 export function setupTheme(button) {
   const show = () => button.setAttribute("aria-pressed", String(currentTheme() === "light"));
-  button.onclick = () => { setTheme(currentTheme() === "light" ? "dark" : "light"); show(); };
+  button.onclick = () => setTheme(currentTheme() === "light" ? "dark" : "light");
   window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", (event) => {
-    if (!["light", "dark"].includes(saved())) { apply(event.matches ? "light" : "dark"); show(); }
+    if (!["light", "dark"].includes(saved())) apply(event.matches ? "light" : "dark");
   });
+  window.addEventListener("themechange", show);
   show();
 }

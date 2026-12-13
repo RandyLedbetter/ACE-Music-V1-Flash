@@ -59,6 +59,7 @@ export class AudioPlayer {
         this.data.forEach((chunk) => this.node.port.postMessage(chunk, [chunk.samples.buffer]));
         this.data = [];
         if (this.finished) this.node.port.postMessage({kind:"end"});
+        if (this.loop) this.node.port.postMessage({kind:"loop", value:true});
       });
     }
     // Resume synchronously from the click, before waiting for module loading.
@@ -123,6 +124,11 @@ export class AudioPlayer {
     this.draw();
   }
   finish() { this.finished = true; this.node?.port.postMessage({kind:"end"}); }
+  // A seamless loop repeats without a gap; the worklet wraps at the last sample.
+  setLoop(on) {
+    this.loop = Boolean(on);
+    if (this.node) this.node.port.postMessage({kind:"loop", value:this.loop});
+  }
   draw() {
     const canvas = this.canvas;
     const width = Math.round(canvas.clientWidth * devicePixelRatio);

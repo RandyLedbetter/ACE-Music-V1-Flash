@@ -6,15 +6,34 @@ import {t} from "/i18n.js";
 const DELAY = 300;
 let tip, owner = null, timer = 0, described = null;
 
+// Explanations can be turned off in Settings.
+export function tipsEnabled() {
+  try { return localStorage.getItem("mb-tips") !== "off"; } catch { return true; }
+}
+export function setTipsEnabled(on) {
+  try { localStorage.setItem("mb-tips", on ? "on" : "off"); } catch { /* storage may be unavailable */ }
+  document.documentElement.classList.toggle("tips-off", !on);
+  if (!on) hideTip();
+}
+
+// The tooltip is a manual popover: in the top layer it shows above an open dialog too.
 function element() {
   if (!tip) {
     tip = document.createElement("div");
     tip.className = "mb-tip";
     tip.id = "mb-tip";
     tip.setAttribute("role", "tooltip");
+    tip.popover = "manual";
     document.body.append(tip);
   }
   return tip;
+}
+function raise(node) {
+  try {
+    // Opening it again puts it above a dialog opened after it.
+    if (node.matches(":popover-open")) node.hidePopover();
+    node.showPopover();
+  } catch { /* without popovers it is an ordinary fixed element */ }
 }
 
 // The element whose tip applies to `node`: itself or an ancestor with data-tip, or the tip of
@@ -41,11 +60,13 @@ function place(anchor) {
 }
 
 function show(anchor, focused) {
+  if (!tipsEnabled()) return;
   owner = anchor;
   const node = element();
   node.textContent = anchor.dataset.tipText || t(anchor.dataset.tip);
   delete node.dataset.show;
   node.style.left = "-9999px";
+  raise(node);
   requestAnimationFrame(() => {
     if (owner !== anchor) return;
     place(anchor);
@@ -60,7 +81,10 @@ function show(anchor, focused) {
 export function hideTip() {
   clearTimeout(timer);
   owner = null;
-  if (tip) delete tip.dataset.show;
+  if (tip) {
+    delete tip.dataset.show;
+    try { if (tip.matches(":popover-open")) tip.hidePopover(); } catch { /* not a popover */ }
+  }
   if (described) { described.removeAttribute("aria-describedby"); described = null; }
 }
 
@@ -72,6 +96,7 @@ function later(anchor, focused) {
 }
 
 export function setupTips() {
+  document.documentElement.classList.toggle("tips-off", !tipsEnabled());
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
     const anchor = event.target instanceof Element ? event.target.closest("[data-tip]") : null;

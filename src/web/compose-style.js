@@ -2,6 +2,7 @@
 // Mode, My Taste and vibes. They write the form's own fields (Advanced and Expert stay the
 // source of truth) and adjust the request when Generate is pressed.
 import {t} from "/i18n.js";
+import {LOOP_CAPTION, loopBarsSetting} from "/loop.js";
 
 const $ = (id) => document.getElementById(id);
 const form = () => $("form");
@@ -171,6 +172,14 @@ export function styleRequest(values) {
   if (vocal && !lower.includes(VOICE[vocal])) additions.push(VOICE[vocal]);
   if (vocal === "instrumental") changes.lyrics = "";
   if ($("my-taste").checked) additions.push(...tasteTags.filter((tag) => !lower.includes(tag)));
+  if ($("seamless-loop").checked) {
+    if (!lower.includes("seamless loop")) additions.push(LOOP_CAPTION);
+    // Room for the loop's bars, a lead-in and a bar before the end; with a fixed tempo exactly.
+    if (!values.duration) {
+      const bars = loopBarsSetting() || 16, bpm = Number(values.bpm);
+      changes.duration = Math.min(600, Math.ceil(bpm > 0 ? (bars + 4) * 240 / bpm : (bars + 4) * 3));
+    }
+  }
   if (additions.length) {
     const room = 4096 - String(changes.lyrics ?? values.lyrics ?? "").length;
     const extended = `${caption.replace(/[,.\s]+$/, "")}, ${additions.join(", ")}`;

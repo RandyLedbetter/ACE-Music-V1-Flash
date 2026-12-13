@@ -6,6 +6,8 @@ class StreamPlayer extends AudioWorkletProcessor {
     this.position = 0;
     this.play = false;
     this.finished = false;
+    // A seamless loop plays its end straight into its start, sample after sample.
+    this.loop = false;
     this.state = "paused";
     this.cursor = 0;
     this.report = 0;
@@ -18,6 +20,7 @@ class StreamPlayer extends AudioWorkletProcessor {
       if (data.kind === "play") this.play = data.value;
       if (data.kind === "seek") { this.position = data.position; this.cursor = 0; }
       if (data.kind === "end") this.finished = true;
+      if (data.kind === "loop") this.loop = data.value;
       if (data.kind === "reset") {
         this.chunks = []; this.position = 0; this.cursor = 0; this.finished = false; this.play = false;
         this.state = "paused"; this.port.postMessage({state: "paused", position: 0});
@@ -39,8 +42,15 @@ class StreamPlayer extends AudioWorkletProcessor {
     const stride = 48000 / sampleRate;
     if (this.play) {
       for (let i = 0; i < channels[0].length; i++) {
-        const frame = Math.floor(this.position);
-        const left = this.sample(frame, 0);
+        let frame = Math.floor(this.position);
+        let left = this.sample(frame, 0);
+        const end = this.chunks.at(-1)?.end ?? 0;
+        if (left === undefined && this.loop && this.finished && end > 0 && frame >= end) {
+          this.position -= end;
+          this.cursor = 0;
+          frame = Math.floor(this.position);
+          left = this.sample(frame, 0);
+        }
         if (left === undefined) {
           state = this.finished ? "ended" : "buffering";
           if (this.finished) this.play = false;

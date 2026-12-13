@@ -1,9 +1,63 @@
-// "Send to DAW": one zip with the song as a WAV named with its tempo and key (Fender Studio
-// Pro and most DAWs read the BPM from the name), a MIDI file of its score with tempo and a
-// marker per section, and notes with everything the song was made from.
+// "Send to DAW": the song as a WAV named with its tempo and key (Fender Studio Pro and most
+// DAWs read the BPM from the name), a MIDI file of its score with tempo and a marker per
+// section, and notes with everything the song was made from. The files are written straight
+// into a folder chosen once (add it to Studio Pro's Browser and every song shows up there);
+// where the browser cannot write folders, they come as one zip download.
 import {t} from "/i18n.js";
 
 const $ = (id) => document.getElementById(id);
+
+// --- Export options, kept in this browser and set in Settings. ---
+const OPTIONS = {subfolder: true, midi: true, notes: true};
+export function dawOptions() {
+  try { return {...OPTIONS, ...JSON.parse(localStorage.getItem("mb-daw-options") || "{}")}; } catch { return {...OPTIONS}; }
+}
+export function setDawOption(name, value) {
+  try { localStorage.setItem("mb-daw-options", JSON.stringify({...dawOptions(), [name]: value})); } catch { /* storage may be unavailable */ }
+}
+
+// --- The export folder: a directory handle kept in IndexedDB. ---
+export const canWriteFolders = () => typeof window.showDirectoryPicker === "function";
+function database() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("music-box", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("handles");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+async function stored(write) {
+  const db = await database();
+  return new Promise((resolve) => {
+    const store = db.transaction("handles", write === undefined ? "readonly" : "readwrite").objectStore("handles");
+    const request = write === undefined ? store.get("daw") : write === null ? store.delete("daw") : store.put(write, "daw");
+    request.onsuccess = () => resolve(request.result ?? null);
+    request.onerror = () => resolve(null);
+  });
+}
+export async function dawFolder() { try { return await stored(); } catch { return null; } }
+export async function chooseDawFolder() {
+  const folder = await window.showDirectoryPicker({id: "music-box-daw", mode: "readwrite", startIn: "music"});
+  await stored(folder);
+  return folder;
+}
+export async function forgetDawFolder() { await stored(null); }
+// The folder with write permission, asked for again when the browser forgot it; chosen now
+// when there is none yet.
+async function writableFolder() {
+  let folder = await dawFolder();
+  if (folder && (await folder.queryPermission({mode: "readwrite"})) !== "granted" &&
+      (await folder.requestPermission({mode: "readwrite"})) !== "granted") folder = null;
+  return folder || chooseDawFolder();
+}
+async function writeFiles(folder, files) {
+  for (const file of files) {
+    const handle = await folder.getFileHandle(file.name, {create: true});
+    const stream = await handle.createWritable();
+    await stream.write(file.data);
+    await stream.close();
+  }
+}
 
 const safe = (text) => String(text || "song").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "").trim().replace(/\s+/g, "_").slice(0, 80) || "song";
 const keyName = (key) => String(key || "").replace("♭", "b").replace("♯", "#").trim().replace(/\s+/g, "-");
@@ -46,7 +100,7 @@ function scoreMidi(abc) {
 
 function midiFile(abc, regions, metadata) {
   const bpm = Number(metadata.bpm) || 120;
-  const score = scoreMidi(abc);
+  const score = abc ? scoreMidi(abc) : null;
   if (score) {
     // Add the markers as one more track; the file becomes format 1.
     const view = new DataView(score.buffer, score.byteOffset, score.byteLength);
@@ -115,11 +169,12 @@ export function zip(files) {
   return new Blob([...parts, ...central, end.buffer], {type: "application/zip"});
 }
 
-function notes(song, metadata, regions, score) {
+function notes(song, metadata, regions, score, loop) {
   const o = song.options || {};
   const lines = [
     song.song?.title || "",
     "",
+    ...(loop ? [`Seamless loop: ${loop.bars} bars. Place copies end to end on the timeline; each one starts where the last ends.`, ""] : []),
     `Tempo: ${metadata.bpm ?? "?"} BPM`,
     `Key: ${metadata.keyscale ?? "?"}`,
     `Metre: ${metadata.timesignature ? (Number(metadata.timesignature) === 6 ? "6/8" : `${metadata.timesignature}/4`) : "?"}`,
@@ -142,21 +197,31 @@ function notes(song, metadata, regions, score) {
   return new TextEncoder().encode(lines.join("\r\n"));
 }
 
-export async function sendToDaw({song, metadata, regions, abc, api}) {
-  const note = $("daw-note");
+// `loop` ({bars, bpm}) marks a seamless loop: its name says so and its MIDI is the tempo map.
+export async function sendToDaw({song, metadata, regions, abc, api, loop = null}) {
+  const note = $("daw-note"), options = dawOptions();
   note.textContent = t("mb.daw.working");
   try {
-    const bpm = metadata.bpm ? `_${Math.round(Number(metadata.bpm))}bpm` : "";
+    const tempo = Number(loop?.bpm || metadata.bpm);
+    const bpm = tempo ? `_${Math.round(tempo * 100) / 100}bpm` : "";
     const key = metadata.keyscale ? `_${keyName(metadata.keyscale)}` : "";
+    const bars = loop ? `_${loop.bars}bars_loop` : "";
     const base = safe(song.song?.title);
     const audio = new Uint8Array(await (await api(`/api/sessions/${song.id}/wav`)).arrayBuffer());
-    const midi = midiFile(abc, regions, metadata);
-    const files = [
-      {name: `${base}${bpm}${key}.wav`, data: audio},
-      {name: `${base}${bpm}.mid`, data: midi.bytes},
-      {name: `${base}_notes.txt`, data: notes(song, metadata, regions, midi.score)},
-    ];
-    const name = `${base}${bpm}${key}.zip`;
+    const midi = midiFile(loop ? "" : abc, loop ? [] : regions, {...metadata, bpm: tempo || metadata.bpm});
+    const files = [{name: `${base}${bpm}${key}${bars}.wav`, data: audio}];
+    if (options.midi) files.push({name: `${base}${bpm}${bars}.mid`, data: midi.bytes});
+    if (options.notes) files.push({name: `${base}_notes.txt`, data: notes(song, metadata, regions, midi.score, loop)});
+    const missingScore = options.midi && !midi.score && !loop ? ` ${t("mb.daw.noscore")}` : "";
+    if (canWriteFolders()) {
+      const root = await writableFolder();
+      const folder = options.subfolder ? await root.getDirectoryHandle(`${base}${bpm}${bars}`, {create: true}) : root;
+      await writeFiles(folder, files);
+      const place = options.subfolder ? `${root.name}\\${folder.name}` : root.name;
+      note.textContent = t("mb.daw.saved", {folder: place}) + missingScore;
+      return;
+    }
+    const name = `${base}${bpm}${key}${bars}.zip`;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(zip(files));
     link.download = name;
@@ -164,8 +229,9 @@ export async function sendToDaw({song, metadata, regions, abc, api}) {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-    note.textContent = t("mb.daw.done", {name}) + (midi.score ? "" : ` ${t("mb.daw.noscore")}`);
+    note.textContent = t("mb.daw.done", {name}) + missingScore;
   } catch (error) {
-    note.textContent = error.message;
+    // Closing the folder picker is a choice, not a failure.
+    note.textContent = error.name === "AbortError" ? "" : error.message;
   }
 }

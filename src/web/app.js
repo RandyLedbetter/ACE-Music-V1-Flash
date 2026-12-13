@@ -11,6 +11,8 @@ import {getRegions, inheritRegions, refreshSongWave, setSongMetadata, setupSongW
 import {offerCover, prepareUpload, setupSongTools, showSongTools, songChanged} from "/song-tools.js";
 import {sendToDaw} from "/daw.js";
 import {setupTour} from "/tour.js";
+import {loopMeta, rememberLoops, setupLoops} from "/loop.js";
+import {setupMusicBoxSettings} from "/mb-settings.js";
 
 const $ = (id) => document.getElementById(id);
 const STATES = ["idle","queued","running","pausing","paused","stopped","complete","failed"];
@@ -318,7 +320,10 @@ function nudgeState() {
   catch { return {songs:0,star:{shown:0},online:{shown:0}}; }
 }
 function hideNudge() { clearTimeout(nudgeTimer); $("nudge").hidden=true; }
+// Music Box shows no requests to star the upstream repository or try its hosted model.
+const NUDGES=false;
 function nudge(kind, reason) {
+  if(!NUDGES) return;
   const state=nudgeState(), mine=state[kind];
   if (mine.done || mine.shown>=NUDGE_LIMIT || Date.now()-(mine.last||0)<NUDGE_GAP || !$("nudge").hidden) return;
   mine.shown+=1; mine.last=Date.now();
@@ -358,7 +363,8 @@ $("nudge-later").onclick=hideNudge;
 // Saving a song to a file is a good moment as well.
 $("download").addEventListener("click",()=>nudge("star","song"));
 // The header's own star link counts as the request answered.
-document.querySelector(".top .star").onclick=()=>{ nudgeKind="star"; settleNudge(); };
+const starLink=document.querySelector(".top .star");
+if(starLink) starLink.onclick=()=>{ nudgeKind="star"; settleNudge(); };
 let collections={workspaces:[],playlists:[]};
 let workspace=stored("workspace")||"default", playlist="", sort=stored("sort")||"newest";
 const workspaceName=(item)=>item.name||t("library.default_workspace");
@@ -926,6 +932,7 @@ function displayVersion(version, fresh=false) {
   clearTimeout(scoreTimer); scoreTimer=undefined;
   scorePending=undefined;
   player.reset(); score.reset();
+  player.setLoop(Boolean(loopMeta(version?.id)));
   score.batch=version?.options.score_batch||4;
   score.cap=version?.options.max_duration;
   showAudio("paused",0,0);
@@ -985,6 +992,7 @@ async function startSong(extra={}) {
     if(autoplay) player.initialize().catch(()=>{});
     const before=performance.now();
     const version=await (await api("/api/sessions",values)).json();
+    if($("seamless-loop").checked) rememberLoops(version.batch||[version.id]);
     openVersion(version,true);
     submitted=before;
     loadHistory();       // a batch queues further songs; they are listed in the history
@@ -1319,8 +1327,13 @@ setupSongTools({
   metadata:()=>songMetadata, workspace:()=>workspace,
 });
 $("send-daw").onclick=()=>{
-  if(active) sendToDaw({song:active,metadata:songMetadata,regions:getRegions(),abc:rawABC||score.source||"",api});
+  if(!active) return;
+  const loop=loopMeta(active.id);
+  const metadata=loop?{...songMetadata,bpm:loop.bpm,keyscale:loop.keyscale,timesignature:loop.timesignature}:songMetadata;
+  sendToDaw({song:active,metadata,regions:getRegions(),abc:rawABC||score.source||"",api,loop});
 };
+setupLoops({api,loadHistory,playSong,workspace:()=>workspace});
+setupMusicBoxSettings();
 setupTour();
 
 applyStatic();
