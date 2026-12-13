@@ -1,4 +1,6 @@
 // Thin browser transport for absolute stereo PCM and a compact waveform.
+import {cssColor} from "/theme.js";
+
 export const clock = (value) => {
   const s = Math.max(0, Math.floor(value || 0));
   return [Math.floor(s / 60), s % 60].map((part) => String(part).padStart(2, "0")).join(":");
@@ -136,12 +138,12 @@ export class AudioPlayer {
       let peak = 0;
       for (let j = a; j < Math.min(b, this.peaks.length); j++) peak = Math.max(peak,this.peaks[j]);
       const h = Math.max(2,Math.min(height,peak * height * 1.3));
-      ctx.fillStyle = i * duration / bars <= this.position ? "#f6f6f6" : "#3d3d3d";
+      ctx.fillStyle = i * duration / bars <= this.position ? cssColor("--wave-played", "#f6f6f6") : cssColor("--wave-rest", "#3d3d3d");
       ctx.fillRect(i * width / bars, (height - h) / 2, Math.max(1, devicePixelRatio), h);
     }
     if (this.cut > 0 && this.cut <= this.frontier) {
       const x = Math.min(width - 1, this.cut / duration * width);
-      ctx.fillStyle = "#2f5bff";
+      ctx.fillStyle = cssColor("--signal", "#2f5bff");
       ctx.fillRect(x, 0, Math.max(1,devicePixelRatio), height);
     }
   }

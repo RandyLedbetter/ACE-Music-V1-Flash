@@ -1,7 +1,7 @@
 //! The web page's files, compiled into the program, and a version that changes when any of them does.
 
 /// Every file `static_file` serves.
-const STATIC_PATHS: [&str; 16] = [
+const STATIC_PATHS: [&str; 24] = [
     "/",
     "/app.js",
     "/stage-timeline.js",
@@ -18,6 +18,14 @@ const STATIC_PATHS: [&str; 16] = [
     "/prompts.js",
     "/abcjs.js",
     "/logo.jpg",
+    "/music-box.css",
+    "/theme.js",
+    "/tips.js",
+    "/compose-style.js",
+    "/song-wave.js",
+    "/song-tools.js",
+    "/daw.js",
+    "/tour.js",
 ];
 
 /// A name for the page files this program serves, sent with every reply. A page that was
@@ -104,6 +112,38 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
             include_bytes!("../../../../web/vendor/abcjs-basic-min.js"),
         ),
         "/logo.jpg" => ("image/jpeg", include_bytes!("../../../../web/logo.jpg")),
+        "/music-box.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../../web/music-box.css"),
+        ),
+        "/theme.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/theme.js"),
+        ),
+        "/tips.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/tips.js"),
+        ),
+        "/compose-style.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/compose-style.js"),
+        ),
+        "/song-wave.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/song-wave.js"),
+        ),
+        "/song-tools.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/song-tools.js"),
+        ),
+        "/daw.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/daw.js"),
+        ),
+        "/tour.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/tour.js"),
+        ),
         _ => return None,
     })
 }

@@ -4,6 +4,13 @@ import {Score} from "/score.js";
 import {applyStatic, language, languageNames, languages, serverText, setLanguage, t} from "/i18n.js";
 import {savePrompt, setupPrompts} from "/prompts.js";
 import {setupProfile} from "/profile.js";
+import {setupTheme} from "/theme.js";
+import {setupTips} from "/tips.js";
+import {refreshComposeStyle, setupComposeStyle, styleRequest} from "/compose-style.js";
+import {getRegions, inheritRegions, refreshSongWave, setSongMetadata, setupSongWave, showSongWave} from "/song-wave.js";
+import {offerCover, prepareUpload, setupSongTools, showSongTools, songChanged} from "/song-tools.js";
+import {sendToDaw} from "/daw.js";
+import {setupTour} from "/tour.js";
 
 const $ = (id) => document.getElementById(id);
 const STATES = ["idle","queued","running","pausing","paused","stopped","complete","failed"];
@@ -155,6 +162,7 @@ function showAudio(state, position, frontier) {
   if (!seeking) { $("seek").max=frontier; $("seek").value=position; }
   $("cut").max=frontier;
   $("retake").disabled=!modelReady||!isReady;
+  showSongWave(active,songMetadata);
   buffering("audio",state);
   if (state==="playing") mark("audio_first_render");
   if (state==="playing" && active) hearing(active.id);
@@ -709,6 +717,7 @@ function changeState(state) {
   if(active) active.status=state;
   showScoreActions();
   $("stop").disabled=state==="pausing"||(!busy&&state!=="paused");
+  showSongTools();
 }
 
 // Plan values as the cards show them: length as m:ss, metre as a fraction (6 is 6/8), key as "G maj", language code in capitals.
@@ -720,7 +729,11 @@ function metaText(key,value) {
   if(key==="keyscale") return String(value).replace(/\s*major$/i," maj").replace(/\s*minor$/i," min");
   return String(value);
 }
+// The current song's plan as it is known so far; the section grid and the DAW export read it.
+let songMetadata={};
 function setMetadata(metadata) {
+  songMetadata=Object.keys(metadata).length?{...songMetadata,...metadata}:{};
+  setSongMetadata(songMetadata);
   for(const [key,cell] of metadataCells) {
     const value=metadata[key];
     const next=value==null||value===""?"—":metaText(key,value);
@@ -817,6 +830,7 @@ async function consume(event, version, token) {
   if (event.event==="error") error(event.message);
   if (event.event==="warning") trace(serverText(event.message));
   if (event.event==="fork") {
+    if (event.source) inheritRegions(event.source,version.id);
     trace(event.seconds===undefined?t("trace.retake.bar",{seed:event.seed}):t("trace.retake.seconds",{seconds:event.seconds.toFixed(2),seed:event.seed}));
     if (event.seconds!==undefined) {
       player.seek(event.seconds);
@@ -919,6 +933,9 @@ function displayVersion(version, fresh=false) {
   submitted=fresh?performance.now():0;
   changeState(version?.status||"idle");
   $("reuse-inputs").disabled=!version;
+  $("daw-note").textContent="";
+  showSongWave(version,songMetadata);
+  songChanged();
 }
 
 async function control(action, payload={}) {
@@ -960,7 +977,7 @@ async function startSong(extra={}) {
     delete values.output;
     values.workspace=workspace;
     values.streaming=form.elements.streaming.checked;
-    Object.assign(values,extra);
+    Object.assign(values,styleRequest(values),extra);
     $("generate").disabled=true;
     // A streamed song starts playing by itself when its first audio arrives; the audio
     // output has to be started here, inside the click.
@@ -1151,6 +1168,7 @@ function showModelReadiness(info) {
   const guidance=document.querySelector('input[name="cfg_scale"]');
   guidance.disabled=info.audio_backend==="pytorch";
   guidance.closest("label").hidden=guidance.disabled;
+  refreshComposeStyle();
   $("wake-models").hidden=readiness!=="cold";
   $("model-readiness").textContent=modelReady?parts.join(t("list.separator")):
     t(({failed:"model.failed.note",cold:"model.cold",profiling:"model.profiling"})[readiness]||"model.warming.note")+
@@ -1278,9 +1296,33 @@ function renderText() {
   showLyrics();
   showCollections();
   showServiceLog();
+  refreshComposeStyle();
+  refreshSongWave();
+  showSongTools();
   if(mode==="live") loadHistory();
 }
 $("language").onchange=()=>{ setLanguage($("language").value); renderText(); };
+
+// music_box: theme, tooltips, Create's simple controls, the song's sections and edit tools,
+// the DAW export and the tour.
+setupTheme($("theme-toggle"));
+window.addEventListener("themechange",()=>{ player.draw(); score.draw(); });
+setupTips();
+setupComposeStyle({api});
+setupSongWave({player,seek:(seconds,play)=>withReplayMix(async()=>{
+  player.seek(seconds);
+  if(play && !player.requested) { await player.initialize(); await player.toggle(); }
+})});
+setupSongTools({
+  api, error, openVersion, playSong, loadHistory, changeLibrary, songScore, setReference,
+  active:()=>active, modelReady:()=>modelReady, frontier:()=>player.frontier,
+  metadata:()=>songMetadata, workspace:()=>workspace,
+});
+$("send-daw").onclick=()=>{
+  if(active) sendToDaw({song:active,metadata:songMetadata,regions:getRegions(),abc:rawABC||score.source||"",api});
+};
+setupTour();
+
 applyStatic();
 showAudio(...audioView);
 drawTimeline();
@@ -1471,12 +1513,14 @@ $("reference").addEventListener("drop",(e)=>{
 // Upload a song into the library.
 $("upload-song").onclick=()=>$("upload-file").click();
 $("upload-file").onchange=async(e)=>{
-  const file=e.target.files[0];
+  let file=e.target.files[0];
   e.target.value="";
   if(!file) return;
   $("upload-song").disabled=true;
-  $("history-status").textContent=t("library.uploading",{name:file.name});
+  $("upload-note").replaceChildren();
   try {
+    file=await prepareUpload(file);
+    $("history-status").textContent=t("library.uploading",{name:file.name});
     const response=await fetch("/api/library/upload",{method:"POST",body:file,headers:{
       "Content-Type":file.type||"application/octet-stream","X-Filename":encodeURIComponent(file.name),
       "X-Workspace":encodeURIComponent(workspace||"default")}});
@@ -1486,7 +1530,8 @@ $("upload-file").onchange=async(e)=>{
     loadHistory();
     autoplay=false;
     openVersion(version);
-  } catch(err) { $("history-status").textContent=serverText(err.message); }
+    offerCover(version);
+  } catch(err) { $("upload-note").textContent=""; $("history-status").textContent=serverText(err.message); }
   finally { $("upload-song").disabled=false; }
 };
 

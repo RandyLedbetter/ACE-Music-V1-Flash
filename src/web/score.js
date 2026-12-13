@@ -1,4 +1,6 @@
 // ABCJS supplies the shared note and source offsets for all three score views.
+import {cssColor} from "/theme.js";
+
 const pitchNames = ["=C", "^C", "=D", "^D", "=E", "=F", "^F", "=G", "^G", "=A", "^A", "=B"];
 const noteToken = /^([_^=]*)([A-Ga-g])([,']*)(\d*\/?\d*)\s*$/;
 
@@ -159,21 +161,21 @@ export class Score {
     const stride=height/this.rows;
     const colors=new Set([1,3,6,8,10]);
     for (let i=0;i<this.rows;i++) {
-      c.fillStyle=colors.has((this.high-i)%12)?"#0a0a0a":"#111111";
+      c.fillStyle=colors.has((this.high-i)%12)?cssColor("--roll-black","#0a0a0a"):cssColor("--roll-white","#111111");
       c.fillRect(0,i*stride,width,Math.ceil(stride));
     }
     const beat=(this.model?.scale || 2)/4;
-    c.strokeStyle="#262626"; c.lineWidth=1; c.beginPath();
+    c.strokeStyle=cssColor("--roll-grid","#262626"); c.lineWidth=1; c.beginPath();
     for(let t=0;t<=this.duration;t+=4*beat) { const x=t/this.duration*width;c.moveTo(x,0);c.lineTo(x,height); }
     c.stroke();
     for (const note of this.model?.notes || []) {
       const x=note.time/this.duration*width;
       const y=(this.high-note.pitch)*stride;
-      c.fillStyle=note===this.selected?"#ffffff":note.track%2?"#8fa6ff":"#2f5bff";
+      c.fillStyle=note===this.selected?cssColor("--roll-selected","#ffffff"):note.track%2?cssColor("--roll-note-2","#8fa6ff"):cssColor("--roll-note","#2f5bff");
       c.fillRect(x,y+1,Math.max(2,note.length/this.duration*width-1),Math.max(2,stride-2));
     }
     const x=this.position/this.duration*width;
-    c.strokeStyle="#f6f6f6";c.beginPath();c.moveTo(x,0);c.lineTo(x,height);c.stroke();
+    c.strokeStyle=cssColor("--text","#f6f6f6");c.beginPath();c.moveTo(x,0);c.lineTo(x,height);c.stroke();
   }
   coordinates(event) {
     const box=this.canvas.getBoundingClientRect();

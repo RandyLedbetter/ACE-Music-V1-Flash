@@ -1,4 +1,4 @@
-import { translations, serverTranslations } from "/translations.js";
+import { translations, serverTranslations, musicBoxText } from "/translations.js";
 
 // Interface text. Add a language by adding one table with the same keys.
 const TEXT = {
@@ -917,6 +917,7 @@ export function serverText(message) {
 
 Object.assign(TEXT, translations);
 Object.assign(SERVER_TEXT, serverTranslations);
+for (const [code, table] of Object.entries(musicBoxText)) Object.assign(TEXT[code], table);
 
 // The names are shared with the desktop setup page through locale.js.
 export const languageNames = LANGUAGE_NAMES;
